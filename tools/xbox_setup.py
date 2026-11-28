@@ -1,10 +1,10 @@
-"""One-click setup for the UWP app (Xbox Developer Mode): find the game, prepare it, deliver it.
+"""One-click setup for the UWP app (Xbox Developer Mode): find the game and deliver it.
 
 1. Finds your PS4 dump of The Last of Us Remastered on this PC: the base game (CUSA00552) and its
    update 1.11, by reading each folder's sce_sys/param.sfo (any folder name, any drive).
-2. Prepares it for the console: tools/probe_tlou.py --stage (the same preparation the PC version
-   does at every start).
-3. Delivers game, update and stage folder to the console, either
+2. Since v0.3 the Xbox app prepares the game itself (C++, prep/), so nothing runs here by default.
+   --pc-prepare still prepares it on the PC (tools/probe_tlou.py --stage) and sends the stage too.
+3. Delivers game and update (and the stage with --pc-prepare) to the console, either
    - over Wi-Fi to the app (Receive files over Wi-Fi in its launcher: address and code on the TV), or
    - onto a USB drive, as <drive>:\\TLOU\\CUSA00552, CUSA00552-patch and stage.
    Both continue where an earlier, interrupted run stopped.
@@ -14,7 +14,7 @@
   python tools/xbox_setup.py --usb E
   python tools/xbox_setup.py --game D:\\PS4\\CUSA00552 --update D:\\PS4\\CUSA00552-patch
 
-Settings that patch the game are chosen at step 2, as environment variables (TLOU_RESOLUTION,
+With --pc-prepare, settings that patch the game are chosen at step 2, as environment variables (TLOU_RESOLUTION,
 TLOU_AIM_ASSIST, TLOU_AMBIENT_SHADOWS, ...). Only standard-library Python is used."""
 import argparse
 import http.client
@@ -144,6 +144,8 @@ def link_update(game, update):
 def files_of(game, update, stage):
     jobs = []
     for source, target in ((game, TITLE), (update, TITLE + "-patch"), (stage, "stage")):
+        if source is None:
+            continue
         for path in sorted(p for p in source.rglob("*") if p.is_file()):
             jobs.append((path, target + "/" + path.relative_to(source).as_posix()))
     return jobs
@@ -268,8 +270,10 @@ def main():
     parser.add_argument("--wifi", metavar="ADDRESS", help="Send to the Xbox app at this address")
     parser.add_argument("--code", help="The code shown on the TV (with --wifi)")
     parser.add_argument("--usb", metavar="DRIVE", help="Copy to this drive letter")
-    parser.add_argument("--prepare-only", action="store_true", help="Stop after the preparation")
-    parser.add_argument("--skip-prepare", action="store_true", help="Use the existing uwp-stage folder")
+    parser.add_argument("--pc-prepare", action="store_true",
+                        help="Prepare on the PC with Python and send the stage (the app prepares by itself)")
+    parser.add_argument("--prepare-only", action="store_true", help="With --pc-prepare: stop after the preparation")
+    parser.add_argument("--skip-prepare", action="store_true", help="With --pc-prepare: use the existing uwp-stage folder")
     args = parser.parse_args()
 
     print("The Last of Us Remastered - setup for the Xbox app\n")
@@ -296,15 +300,17 @@ def main():
     print(f"Game:   {game}  (version {describe(game)[1]})")
     print(f"Update: {update}  (version {UPDATE_VERSION})")
 
-    stage = ROOT / "uwp-stage"
-    if not args.skip_prepare:
+    stage = ROOT / "uwp-stage" if args.pc_prepare or args.prepare_only or args.skip_prepare else None
+    if stage is None:
+        print("\nNo preparation here: the Xbox app prepares the game itself the first time you choose Play.")
+    elif not args.skip_prepare:
         link_update(game, update)
         print("\nPreparing the game for the console (a few minutes the first time) ...")
         result = subprocess.run([sys.executable, str(ROOT / "tools" / "probe_tlou.py"), "--game", str(game),
                                  "--stage", str(stage)], cwd=ROOT)
         if result.returncode:
             sys.exit("The preparation failed; the messages above say why.")
-    if not (stage / "boot.json").is_file():
+    if stage is not None and not (stage / "boot.json").is_file():
         sys.exit(f"{stage}\\boot.json is missing: run without --skip-prepare.")
     if args.prepare_only:
         print(f"\nPrepared: {stage}")

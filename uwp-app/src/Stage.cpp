@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "Stage.h"
+#include "Files.h"
+#include "Prepare.h"
 
 using namespace winrt;
 using namespace winrt::Windows::Data::Json;
@@ -17,18 +19,9 @@ std::wstring Wide(const std::string& text) {
 
 namespace {
 
-std::optional<std::string> ReadText(const fs::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return std::nullopt;
-    std::ostringstream text;
-    text << in.rdbuf();
-    return text.str();
-}
+std::optional<std::string> ReadText(const fs::path& file) { return files::Read(file); }
 
-bool Exists(const fs::path& path) {
-    std::error_code error;
-    return fs::exists(path, error);
-}
+bool Exists(const fs::path& path) { return files::Exists(path); }
 
 std::string Replace(std::string text, const std::string& from, const std::string& to) {
     for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
@@ -103,7 +96,7 @@ SfoInfo ReadSfo(const fs::path& file) {
     return info;
 }
 
-StageInfo ReadStage(const fs::path& root) {
+StageInfo ReadStage(const fs::path& root, const fs::path& prepared) {
     StageInfo info;
     info.root = root;
     info.has_game = Exists(root / L"CUSA00552" / L"eboot.bin");
@@ -124,9 +117,12 @@ StageInfo ReadStage(const fs::path& root) {
         else if (info.update_sfo.ok && info.update_sfo.app_ver != "01.11")
             info.problems.push_back("the update is " + info.update_sfo.app_ver + "; this build needs 01.11");
     }
-    const fs::path boot = root / L"stage" / L"boot.json";
+    // The app's own preparation when it was made from these files; else the PC's stage.
+    info.prepared_here = info.has_game && Preparer::UpToDate(root, prepared);
+    info.stage_dir = info.prepared_here ? prepared : root / L"stage";
+    const fs::path boot = info.stage_dir / L"boot.json";
     if (!Exists(boot)) {
-        info.error = "stage/boot.json is missing: run Stage-TLOU-Xbox.cmd on the PC";
+        info.error = "not prepared yet: Play prepares the game here (once, about a minute)";
         return info;
     }
     const auto text = ReadText(boot);
@@ -150,8 +146,10 @@ StageInfo ReadStage(const fs::path& root) {
                                             : info.game_sfo.ok ? info.game_sfo.app_ver : "";
         if (info.has_stage && !console_version.empty() && !info.game_version.empty() && info.game_version != "?" &&
             info.game_version != console_version) {
-            info.problems.push_back("stage was made for game " + info.game_version + ", but the console has " +
-                                    console_version + ": run the setup on the PC again");
+            // A PC stage for other files: Play prepares the game again here instead.
+            info.has_stage = false;
+            info.error = "the PC's stage was made for game " + info.game_version + ", the console has " + console_version +
+                         ": Play prepares it again here";
         }
     } catch (const winrt::hresult_error& e) {
         info.error = "stage/boot.json: " + winrt::to_string(e.message());
@@ -162,7 +160,7 @@ StageInfo ReadStage(const fs::path& root) {
 Launch BuildLaunch(const StageInfo& stage, const Settings& settings, const fs::path& user_dir,
                    const fs::path& install_dir, void* core_window) {
     const std::map<std::string, std::string> places{
-        {"${STAGE}", Utf8((stage.root / L"stage").wstring())},
+        {"${STAGE}", Utf8(stage.stage_dir.wstring())},
         {"${GAME}", Utf8((stage.root / L"CUSA00552").wstring())},
         {"${UPDATE}", Utf8((stage.root / L"CUSA00552-patch").wstring())},
         {"${USER}", Utf8(user_dir.wstring())},

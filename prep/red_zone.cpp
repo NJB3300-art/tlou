@@ -390,8 +390,24 @@ bool SameInstruction(const Insn& a, const Insn& b) {
     return true;
 }
 
-// `x` encoded to run at `at`; false when Zydis cannot (or the result would differ).
-bool Encode(const Insn& x, uint64_t at, Bytes& out) {
+bool PositionDependent(const Insn& x) {
+    for (int i = 0; i < x.ins.operand_count_visible; i++) {
+        const auto& o = x.op[i];
+        if (o.type == ZYDIS_OPERAND_TYPE_IMMEDIATE && o.imm.is_relative) return true;
+        if (o.type == ZYDIS_OPERAND_TYPE_MEMORY && (o.mem.base == ZYDIS_REGISTER_RIP || o.mem.base == ZYDIS_REGISTER_EIP))
+            return true;
+    }
+    return false;
+}
+
+// `x` (its original bytes `original`) for `at`: the same bytes when nothing in it depends on where
+// it runs, else encoded again by Zydis with its targets kept; false when that cannot be done (or
+// the result would not be the same instruction).
+bool Encode(const Insn& x, const uint8_t* original, uint64_t at, Bytes& out) {
+    if (!PositionDependent(x)) {
+        out.insert(out.end(), original, original + x.ins.length);
+        return true;
+    }
     ZydisEncoderRequest req;
     if (!ZYAN_SUCCESS(ZydisEncoderDecodedInstructionToEncoderRequest(&x.ins, x.op, x.ins.operand_count_visible, &req)))
         return false;
@@ -454,7 +470,7 @@ struct Builder {
         for (const Op* op : ops) {
             const bool p = protect.count(op->ip) != 0;
             if (p) out.insert(out.end(), lea_down, lea_down + sizeof lea_down);
-            if (!Encode(op->x, at + out.size(), out)) return std::nullopt;
+            if (!Encode(op->x, image.data() + op->ip, at + out.size(), out)) return std::nullopt;
             if (p) out.insert(out.end(), lea_up, lea_up + sizeof lea_up);
         }
         if (ops.empty() || !Terminator(ops.back()->flow)) {

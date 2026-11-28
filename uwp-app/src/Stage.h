@@ -1,5 +1,6 @@
-// The game on the console: where the TLOU folder is, what the PC staging step wrote
-// (TLOU/stage/boot.json, tools/probe_tlou.py --stage) and the launcher's saved switches.
+// The game on the console: where the TLOU folder is, the prepared files the runtime starts from
+// (made by the app itself in LocalState\prepared, Prepare.h, or by the PC's staging step in
+// TLOU/stage, tools/probe_tlou.py --stage) and the launcher's saved switches.
 #pragma once
 #include "pch.h"
 
@@ -27,7 +28,9 @@ SfoInfo ReadSfo(const std::filesystem::path& file);
 
 struct StageInfo {
     std::filesystem::path root;     // ...\TLOU
+    std::filesystem::path stage_dir; // the folder of boot.json (${STAGE})
     bool has_game = false, has_update = false, has_stage = false;
+    bool prepared_here = false;     // made by this app (not by the PC)
     std::string game_version, made;
     std::vector<std::string> args;  // with ${...} placeholders
     std::map<std::string, std::string> env;
@@ -39,7 +42,9 @@ struct StageInfo {
 // Folders that may hold TLOU: the app's LocalState, then the drives' roots (the external drive
 // is usually E:).
 std::vector<std::filesystem::path> CandidateRoots(const std::filesystem::path& local_state);
-StageInfo ReadStage(const std::filesystem::path& root);
+// `prepared` is the app's own preparation folder (LocalState\prepared): used when it was made
+// from this root's files as they are now, else TLOU\stage from the PC.
+StageInfo ReadStage(const std::filesystem::path& root, const std::filesystem::path& prepared);
 
 // The runtime's command line and environment for this stage and these switches.
 struct Launch {

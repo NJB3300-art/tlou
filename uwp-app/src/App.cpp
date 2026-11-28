@@ -4,6 +4,8 @@
 #include "Host.h"
 #include "Stage.h"
 #include "Receiver.h"
+#include "Prepare.h"
+#include "Files.h"
 
 using namespace winrt;
 using namespace winrt::Windows::ApplicationModel;
@@ -51,7 +53,7 @@ void AppLog(const std::string& line) {
 
 constexpr wchar_t AppTitle[] = L"The Last of Us Remastered — UWP";
 
-enum class Item { Play, WifiReceive, Location, MotionBlur, ContactShadows, BackgroundShaders, DrawPipe, FrameStats, VulkanDriver, Exit, Count };
+enum class Item { Play, Prepare, WifiReceive, Location, MotionBlur, ContactShadows, BackgroundShaders, DrawPipe, FrameStats, VulkanDriver, Exit, Count };
 
 // One controller button press per edge, with auto-repeat for the d-pad.
 struct PadNav {
@@ -318,6 +320,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         local_state = fs::path(std::wstring(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path()));
         install_dir = fs::path(std::wstring(Package::Current().InstalledLocation().Path()));
         user_dir = local_state / L"user";
+        prepared_dir = local_state / L"prepared";
         std::error_code ignored;
         // Something on the TV first: if a later step hangs, the screen says where it stopped.
         if (launcher.Create(core_window)) {
@@ -365,6 +368,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
             }
             QuitComboCheck();
             HandleInput();
+            CheckPrepare();
             // Files arrived over Wi-Fi: look at the folders again (at most every 2 seconds).
             const auto now = std::chrono::steady_clock::now();
             if (now - last_scan > std::chrono::seconds(2) && receiver && receiver->TakeChanged()) {
@@ -492,8 +496,7 @@ private:
     void FindGame() {
         roots.clear();
         for (const auto& candidate : tlou::CandidateRoots(local_state)) {
-            std::error_code error;
-            if (fs::exists(candidate, error)) roots.push_back(candidate);
+            if (tlou::files::IsFolder(candidate)) roots.push_back(candidate);
         }
         root_index = 0;
         if (!settings.root.empty()) {
@@ -504,14 +507,14 @@ private:
         // Prefer a folder that is complete.
         if (settings.root.empty()) {
             for (size_t i = 0; i < roots.size(); ++i) {
-                const auto info = tlou::ReadStage(roots[i]);
-                if (info.has_game && info.has_stage) {
+                const auto info = tlou::ReadStage(roots[i], prepared_dir);
+                if (info.has_game) {
                     root_index = int(i);
                     break;
                 }
             }
         }
-        stage = roots.empty() ? tlou::StageInfo{} : tlou::ReadStage(roots[root_index]);
+        stage = roots.empty() ? tlou::StageInfo{} : tlou::ReadStage(roots[root_index], prepared_dir);
     }
 
     std::wstring OnOff(bool value) { return value ? L"On" : L"Off"; }
@@ -522,6 +525,13 @@ private:
         for (int i = 0; i < int(Item::Count); ++i) {
             switch (Item(i)) {
             case Item::Play: v.items.push_back({played ? L"Restart the app to play again" : L"Play", L""}); break;
+            case Item::Prepare: {
+                const auto p = preparer.Snapshot();
+                v.items.push_back({L"Prepare the game (on this console)",
+                                   p.running ? L"working\u2026" : stage.prepared_here ? L"done" :
+                                   stage.has_stage ? L"PC stage in use" : L"not yet"});
+                break;
+            }
             case Item::WifiReceive: {
                 const auto rx = receiver ? receiver->Snapshot() : tlou::Receiver::Status{};
                 v.items.push_back({L"Receive files over Wi-Fi", rx.running ? L"On" : L"Off"});
@@ -560,9 +570,15 @@ private:
         v.info.push_back(L"Folder layout:  <drive>:\\TLOU  or  LocalState\\TLOU");
         v.info.push_back(std::wstring(L"  CUSA00552 (game) ........ ") + yes(stage.has_game));
         v.info.push_back(std::wstring(L"  CUSA00552-patch (1.11) .. ") + yes(stage.has_update));
-        v.info.push_back(std::wstring(L"  stage\\boot.json ......... ") + yes(stage.has_stage));
+        v.info.push_back(std::wstring(L"  prepared files .......... ") +
+                         (stage.prepared_here ? L"made here" : stage.has_stage ? L"from the PC (TLOU\\stage)" : L"not yet"));
+        {
+            const auto p = preparer.Snapshot();
+            if (p.running) v.info.push_back(L"  preparing: " + tlou::Wide(p.step));
+            else if (p.finished && !p.ok) v.info.push_back(L"  ! preparation failed: " + tlou::Wide(p.error));
+        }
         if (stage.has_stage) {
-            v.info.push_back(L"  staged " + tlou::Wide(stage.made) + L", game " + tlou::Wide(stage.game_version));
+            v.info.push_back(L"  prepared " + tlou::Wide(stage.made) + L", game " + tlou::Wide(stage.game_version));
         } else if (!stage.error.empty()) {
             v.info.push_back(L"  " + tlou::Wide(stage.error));
         }
@@ -594,7 +610,7 @@ private:
             if (!roots.empty()) {
                 root_index = int((root_index + direction + int(roots.size())) % int(roots.size()));
                 settings.root = roots[root_index].wstring();
-                stage = tlou::ReadStage(roots[root_index]);
+                stage = tlou::ReadStage(roots[root_index], prepared_dir);
             } else {
                 FindGame();
             }
@@ -616,6 +632,7 @@ private:
 
     void Activate(Item item) {
         if (item == Item::Play) Play();
+        else if (item == Item::Prepare) StartPrepare(false);
         else if (item == Item::Exit) CoreApplication::Exit();
         else Change(item, 1);
     }
@@ -654,6 +671,45 @@ private:
         if (pressed & GOW3_UWP_PAD_MENU) Activate(Item::Play);
     }
 
+    // The preparation (Prepare.h) on its own thread; the launcher keeps drawing meanwhile.
+    void StartPrepare(bool then_play) {
+        if (roots.empty() || !stage.has_game) {
+            Fail(L"Copy the game to <drive>:\\TLOU\\CUSA00552 (README) and choose that folder.");
+            return;
+        }
+        if (preparer.Snapshot().running) return;
+        if (receiver) receiver->Stop();
+        play_after_prepare = then_play;
+        status = L"Preparing the game on this console (once; about a minute)\u2026";
+        status_warn = false;
+        log_tail.clear();
+        AppLog("prepare: " + tlou::Utf8(roots[root_index].wstring()) + " -> " + tlou::Utf8(prepared_dir.wstring()));
+        preparer.Start(roots[root_index], prepared_dir, [](const std::string& line) { AppLog(line); });
+        preparing = true;
+    }
+
+    void CheckPrepare() {
+        if (!preparing) return;
+        const auto p = preparer.Snapshot();
+        if (p.running || !p.finished) return;
+        preparing = false;
+        stage = tlou::ReadStage(roots[root_index], prepared_dir);
+        if (!p.ok || !stage.has_stage) {
+            play_after_prepare = false;
+            Fail(L"The preparation failed: " + tlou::Wide(p.ok ? stage.error : p.error) + L" (LocalState\\app.log)");
+            return;
+        }
+        wchar_t took[64];
+        swprintf_s(took, L"The game is prepared (%.0f s).", p.seconds);
+        status = took;
+        status_warn = false;
+        AppLog("prepare: done in " + std::to_string(int(p.seconds)) + " s");
+        if (play_after_prepare) {
+            play_after_prepare = false;
+            Play();
+        }
+    }
+
     void Fail(const std::wstring& message) {
         status = message;
         status_warn = true;
@@ -668,12 +724,19 @@ private:
             Fail(L"Copy the game to <drive>:\\TLOU\\CUSA00552 (README) and choose that folder.");
             return;
         }
-        if (!stage.has_stage) {
-            Fail(L"No stage\\boot.json: run Setup-TLOU-Xbox.cmd on the PC (it can send it over Wi-Fi).");
-            return;
-        }
         if (!stage.problems.empty()) {
             Fail(L"The file check found a problem: " + tlou::Wide(stage.problems.front()));
+            return;
+        }
+        if (preparer.Snapshot().running) {
+            play_after_prepare = true;
+            status = L"Still preparing the game: it starts when that is done.";
+            status_warn = false;
+            return;
+        }
+        if (!stage.has_stage) {
+            // Nothing prepared for these files yet: the app does it itself, then starts the game.
+            StartPrepare(true);
             return;
         }
         if (receiver) receiver->Stop();
@@ -758,7 +821,9 @@ private:
     bool status_warn = false;
     std::vector<std::wstring> log_tail;
 
-    fs::path local_state, install_dir, user_dir;
+    fs::path local_state, install_dir, user_dir, prepared_dir;
+    tlou::Preparer preparer;
+    bool preparing = false, play_after_prepare = false;
     tlou::Settings settings;
     std::vector<fs::path> roots;
     int root_index = 0;
