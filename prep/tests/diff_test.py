@@ -127,7 +127,9 @@ def stub_text(code, code_offset, at, length):
     formatter.branch_leading_zeros = False
     out = []
     for ins in iced_x86.Decoder(64, code[at:at + length], ip=code_offset + at):
-        out.append(formatter.format(ins))
+        text = formatter.format(ins)
+        if text != 'int3':                # the padding between two stubs of one group (never run)
+            out.append(text)
     return out
 
 
