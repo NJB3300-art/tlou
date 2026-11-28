@@ -52,6 +52,7 @@ void AppLog(const std::string& line) {
 }
 
 constexpr wchar_t AppTitle[] = L"The Last of Us Remastered — UWP";
+constexpr wchar_t AppBuild[] = L"0.3.3 (v0.2.2-uwp.6)";
 
 enum class Item { Play, Prepare, WifiReceive, Location, MotionBlur, ContactShadows, BackgroundShaders, DrawPipe, FrameStats, VulkanDriver, Exit, Count };
 
@@ -306,42 +307,85 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
     void Uninitialize() {}
 
     void Run() {
+        // Show the window at once (the system shows it only after Activate, and Activated is
+        // delivered by ProcessEvents): before this, the TV keeps the splash screen whatever happens.
+        try {
+            core_window.Activate();
+            core_window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+        } catch (...) {
+        }
+        std::wstring failure;
         try {
             RunLauncher();
+            return;
         } catch (const winrt::hresult_error& e) {
-            AppLog("launcher stopped: " + winrt::to_string(e.message()));
+            failure = std::wstring(e.message());
         } catch (const std::exception& e) {
-            AppLog(std::string("launcher stopped: ") + e.what());
+            failure = tlou::Wide(e.what());
+        } catch (...) {
+            failure = L"unknown error";
+        }
+        // Stay on the TV with the reason instead of closing.
+        AppLog("launcher stopped: " + tlou::Utf8(failure));
+        Launcher::View view;
+        view.status = L"The launcher stopped at \u201c" + startup_step + L"\u201d: " + failure;
+        view.status_warn = true;
+        view.info.push_back(L"Hold View + Menu for 3 seconds to quit.");
+        view.info.push_back(L"Please send a photo of this screen.");
+        while (!closing) {
+            try {
+                core_window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+            } catch (...) {
+            }
+            QuitComboCheck();
+            if (launcher.Valid()) launcher.Draw(view);
+            else std::this_thread::sleep_for(std::chrono::milliseconds(16));
         }
     }
 
+    // A startup step: on the TV and in app.log before it runs, so a stall shows where it is.
+    void StartupStep(const std::wstring& name) {
+        startup_step = name;
+        AppLog("startup: " + tlou::Utf8(name));
+        try {
+            core_window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+        } catch (...) {
+        }
+        if (!launcher.Valid()) return;
+        Launcher::View view;
+        view.status = L"Starting: " + name + L"\u2026";
+        view.info.push_back(std::wstring(L"Build ") + AppBuild);
+        view.info.push_back(L"If this stays here, hold View + Menu for 3 seconds to quit");
+        view.info.push_back(L"and send a photo of this screen.");
+        if (!LogFile().empty()) view.info.push_back(L"Log: " + LogFile().wstring());
+        launcher.Draw(view);
+    }
+
     void RunLauncher() {
-        AppLog("start");
+        AppLog(std::string("start, build ") + tlou::Utf8(AppBuild));
+        // Something on the TV first: every later step is shown before it runs.
+        startup_step = L"Direct3D";
+        if (launcher.Create(core_window)) AppLog("first frame ready");
+        else AppLog("launcher: Direct3D failed at start");
+        StartupStep(L"app folders");
         local_state = fs::path(std::wstring(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path()));
         install_dir = fs::path(std::wstring(Package::Current().InstalledLocation().Path()));
         user_dir = local_state / L"user";
         prepared_dir = local_state / L"prepared";
         std::error_code ignored;
-        // Something on the TV first: if a later step hangs, the screen says where it stopped.
-        if (launcher.Create(core_window)) {
-            Launcher::View starting;
-            starting.status = L"Starting\u2026";
-            starting.info.push_back(L"If this stays here, hold View + Menu for 3 seconds to quit,");
-            starting.info.push_back(L"then send LocalState\\app.log.");
-            launcher.Draw(starting);
-            AppLog("first frame drawn");
-        } else {
-            AppLog("launcher: Direct3D failed at start");
-        }
         fs::create_directories(user_dir / L"cache" / L"mesa", ignored);
         fs::create_directories(local_state / L"TLOU", ignored);
+        StartupStep(L"settings");
         settings = tlou::Settings::Load(local_state / L"launcher.json");
-        AppLog("settings loaded");
+        StartupStep(L"controller");
         input = std::make_unique<tlou::Input>();
+        StartupStep(L"Wi-Fi receiver");
         receiver = std::make_unique<tlou::Receiver>(local_state / L"TLOU");
+        StartupStep(L"audio");
         audio = std::make_unique<tlou::Audio>();
-        AppLog("input and audio ready");
+        StartupStep(L"looking for the game on the drives");
         FindGame();
+        StartupStep(L"last run's boot.log");
         AppLog("game folders found: " + std::to_string(roots.size()) +
                (stage.has_stage ? ", stage ready" : ", no stage"));
         // The game closes the app when it stops with an error: show how the last run ended.
@@ -820,6 +864,7 @@ private:
     std::wstring status;
     bool status_warn = false;
     std::vector<std::wstring> log_tail;
+    std::wstring startup_step = L"start";
 
     fs::path local_state, install_dir, user_dir, prepared_dir;
     tlou::Preparer preparer;

@@ -361,10 +361,10 @@ jobs:
           prerelease: true
           body: |
             Experimental UWP build of the TLOU Remastered PC port (ravencaio/tlou-remastered-pc, GPL-2.0) for Xbox Developer Mode.
-            What's new: the app prepares the game itself, in C++ (like the Spider launcher does everything in
-            its app): copy or send only your raw dump (CUSA00552 + CUSA00552-patch) and choose Play; the first
-            time it prepares the game on the console (prep/, a C++ port of the Python preparation, tested to
-            give the same files). No Python and no PC staging step any more. Package version 0.3.2.0.
+            What's new: the window is shown at once, and every startup step is written on the TV before it
+            runs (if the app stops, the screen says where); an error keeps the app open with the reason
+            instead of closing it. The app still prepares the game itself in C++ on the first Play.
+            Package version 0.3.3.0.
             Also in this build: Mesa Dozen (Vulkan on Direct3D 12), Wi-Fi transfer, the file check, View + Menu
             for 3 s quits a stuck game, Setup-TLOU-Xbox.cmd (finds the dump and sends it).
 
