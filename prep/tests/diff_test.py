@@ -102,9 +102,9 @@ def parse_table(data):
     magic, size, sha, section_bytes = struct.unpack_from('<8sQ32sQ', data, 0)
     section = data[56:]
     magic2, code_offset, code_bytes, ngroups, group_bytes, version, crc = struct.unpack_from('<8sQIIIII', section, 0)
-    stats = struct.unpack_from('<11I', section, 40)
-    code = section[84:84 + code_bytes]
-    pos = 84 + code_bytes
+    stats = struct.unpack_from('<11I', section, 36)
+    code = section[80:80 + code_bytes]
+    pos = 80 + code_bytes
     groups = []
     for _ in range(ngroups):
         site, stub_at, stub_len, protected, npatches = struct.unpack_from('<QIIHH', section, pos)
