@@ -16,8 +16,8 @@ The same page in this repository: [`docs/help/index.html`](docs/help/index.html)
 1. **Download** the newest [release](https://github.com/NJB3300-art/tlou/releases): `tlou-uwp-xbox-….zip` and `tlou-uwp-stage-kit-….zip`.
 2. **Install** the `.msix` (with `Microsoft.VCLibs.x64.14.00.appx`) from Xbox Device Portal → My games & apps → Add, and set its type to **Game** in Dev Home.
 3. **On the Xbox:** start the app, turn on **Receive files over Wi-Fi**; note the address and code on the TV.
-4. **On the PC:** unzip the kit, double-click **`Setup-TLOU-Xbox.cmd`**. It finds your PS4 dump (CUSA00552 + update 1.11), prepares it and sends it to the Xbox (or copies it to a USB drive).
-5. **On the Xbox:** the launcher checks the files; choose **Play**.
+4. **On the PC:** unzip the kit, double-click **`Setup-TLOU-Xbox.cmd`**. It finds your PS4 dump (CUSA00552 + update 1.11) and sends it to the Xbox (or copies it to a USB drive). No kit? Open the address from the TV in a browser and pick the two folders.
+5. **On the Xbox:** the launcher checks the files; choose **Play**. The first time, the app **prepares the game itself** (C++, about a minute, the steps show on the TV), then starts it. Nothing is prepared on the PC any more.
 
 Something wrong? Read `app.log` and `boot.log` in the app's LocalState folder (Device Portal → File explorer → LocalAppData).
 More detail: [`uwp-app/README.md`](uwp-app/README.md).

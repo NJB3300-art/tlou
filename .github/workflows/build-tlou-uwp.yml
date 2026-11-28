@@ -303,10 +303,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem -Recurse AppPackages | Select-Object FullName, Length
 
+      - name: tlou-prep.exe (the preparation as a PC command line tool, no Python)
+        shell: pwsh
+        run: |
+          cmake -S self/prep -B prep-pc -G "Visual Studio 17 2022" -A x64
+          cmake --build prep-pc --config Release --target tlou-prep --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Collect the release files
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release | Out-Null
+          Copy-Item prep-pc\Release\tlou-prep.exe release
           Get-ChildItem -Path AppPackages -Recurse -Include *.msix,*.appx,*.msixbundle,*.appxbundle |
             Where-Object { $_.FullName -notmatch '\\Dependencies\\' } | Copy-Item -Destination release
           Get-ChildItem -Path AppPackages -Recurse -Directory -Filter Dependencies | ForEach-Object {
@@ -353,15 +361,17 @@ jobs:
           prerelease: true
           body: |
             Experimental UWP build of the TLOU Remastered PC port (ravencaio/tlou-remastered-pc, GPL-2.0) for Xbox Developer Mode.
-            What's new: the Vulkan driver is now the Xbox UWP build of Mesa Dozen from Shadps4-UWP (already
-            rendering on consoles); the app shows its swapchain through Windows.UI.Composition. The launcher draws
-            at once, and holding View + Menu for 3 s quits a stuck game (the next start shows boot.log).
-            Package version 0.3.1.0.
-            Also in this build: Wi-Fi transfer, the file check, and Setup-TLOU-Xbox.cmd (one-click setup).
+            What's new: the app prepares the game itself, in C++ (like the Spider launcher does everything in
+            its app): copy or send only your raw dump (CUSA00552 + CUSA00552-patch) and choose Play; the first
+            time it prepares the game on the console (prep/, a C++ port of the Python preparation, tested to
+            give the same files). No Python and no PC staging step any more. Package version 0.3.2.0.
+            Also in this build: Mesa Dozen (Vulkan on Direct3D 12), Wi-Fi transfer, the file check, View + Menu
+            for 3 s quits a stuck game, Setup-TLOU-Xbox.cmd (finds the dump and sends it).
 
-            tlou-uwp-xbox-*.zip: the app package, its dependency packages and the signing certificate.
-            tlou-uwp-stage-kit-*.zip: run Stage-TLOU-Xbox.cmd on a PC with your own game dump, then copy
-            the result to the console (README-UWP.md). Contains no game files.
+            tlou-uwp-xbox-*.zip: the app package, its dependency packages, the signing certificate, and
+            tlou-prep.exe (the same preparation as a PC command line tool, optional).
+            tlou-uwp-stage-kit-*.zip: the PC tools (Setup-TLOU-Xbox.cmd sends the dump; the Python staging
+            is optional now). Contains no game files.
             Rendering on Xbox needs a Vulkan driver in the package; see README-UWP.md (Known limits).
           files: |
             tlou-uwp-xbox-*.zip

@@ -16,7 +16,7 @@ built by GitHub Actions; whether the game starts on an Xbox depends on the limit
 | `TLOU Game.exe` / `run_game.py` | **Play** in the app (or Menu on the controller) |
 | Copying the game by hand | **Setup-TLOU-Xbox.cmd** on the PC + **Receive files over Wi-Fi** in the app, or a USB drive |
 | `gow3-probe.exe`, started by `probe_tlou.py` | `gow3-runtime.dll`, loaded and run inside the app (`gow3_uwp_run`) |
-| Python preparation at every start | Done once on the PC: `Stage-TLOU-Xbox.cmd` (`probe_tlou.py --stage`) |
+| Python preparation at every start | **Done by the app itself, in C++** (`prep/`), the first time you choose Play: no Python, no PC step |
 | SDL3 window, gamepad, keyboard, audio | The app's CoreWindow, Windows.Gaming.Input, CoreWindow keys and XAudio2, behind an SDL3 stand-in (`gow3_pc/uwp/sdl`) |
 | `VirtualAlloc`, `MapViewOfFile3`, … | The `*FromApp` versions (the `codeGeneration` capability allows executable pages) |
 | Restart from the in-game menu | Not possible in an app: close the app and start it again |
@@ -32,32 +32,45 @@ code is in `gow3_pc/uwp/` and `uwp-app/`; the edits to existing files are marked
 3. In Dev Home, set the app's type to **Game** (games get far more memory and GPU than apps; the
    runtime needs about 6 GB).
 
-## Prepare the game and send it to the console (one click)
+## Get the game onto the console
 
 You need your own PS4 dump: the base game CUSA00552 and its update 1.11 (any folder names). The
-Steam game, *The Last of Us Part I*, is a different game and cannot be used.
+Steam game, *The Last of Us Part I*, is a different game and cannot be used. Only the raw dump
+goes to the console: **the app prepares it there by itself** (see *Preparation on the console*).
 
-1. Unzip `tlou-uwp-stage-kit-….zip` on a Windows PC with Python 3.10+.
-2. On the Xbox, start the app and turn on **Receive files over Wi-Fi**: the TV shows an address
-   (`http://192.168.…:8077`) and a six-digit code. (Or skip this and use a USB drive.)
-3. On the PC, double-click **`Setup-TLOU-Xbox.cmd`**. It
-   - finds the game and the update on your drives by their `param.sfo` (or ask it with
-     `--game` / `--update`),
-   - prepares the game (`probe_tlou.py --stage`): the render resolution, aim assist, PS4 Pro
-     shadows, job sleep and half-resolution contact shadows are fixed here, as environment
-     variables such as `TLOU_RESOLUTION=1920x1080` set before you run it,
-   - sends everything to the Xbox over Wi-Fi (enter the address and code), or copies it to a USB
-     drive as `<drive>:\TLOU\CUSA00552`, `CUSA00552-patch` and `stage`.
-
-   Interrupted? Run it again: files already on the console are skipped, a half-sent file continues.
-
-**Without Python on the PC:** the address shown on the TV is also a web page. Open it in a browser,
-enter the code and pick the three folders (game, update, and a `uwp-stage` folder made on another PC
-with `Stage-TLOU-Xbox.cmd`).
+- **Wi-Fi, no PC tools:** on the Xbox, start the app and turn on **Receive files over Wi-Fi**: the
+  TV shows an address (`http://192.168.…:8077`) and a six-digit code. Open the address in a PC
+  browser, enter the code and pick the two folders (game and update).
+- **Wi-Fi or USB, one click:** unzip `tlou-uwp-stage-kit-….zip` on a Windows PC with Python 3.10+
+  and double-click **`Setup-TLOU-Xbox.cmd`**. It finds the game and the update on your drives by
+  their `param.sfo` (or ask it with `--game` / `--update`), then sends them to the Xbox (enter the
+  address and code) or copies them to a USB drive as `<drive>:\TLOU\CUSA00552` and `CUSA00552-patch`.
+  Interrupted? Run it again: files already on the console are skipped, a half-sent file continues.
+- **USB by hand:** copy the two folders to `<drive>:\TLOU\CUSA00552` and `<drive>:\TLOU\CUSA00552-patch`.
 
 Files sent over Wi-Fi go to the app's own storage (`LocalState\TLOU`); the launcher looks there
-and on every drive. The launcher's **file check** reads each `param.sfo` and the stage, and tells
-you if the game, the update version or the stage do not match; Play waits until they do.
+and on every drive. The launcher's **file check** reads each `param.sfo` and tells you if the game
+or the update version do not match; Play waits until they do.
+
+## Preparation on the console
+
+The PS4 executable cannot run as it is: it is unpacked from its SELF file, linked with the game's
+own `libc.prx` and `libSceFios2.prx`, given its fixes and patches, and the instructions that use
+the stack's red zone are moved so Windows exceptions cannot overwrite it. On the PC version Python
+scripts do this at every start. Here **the app does it, in C++** (`prep/`, a port of those scripts:
+`prepare.py`, `link_modules.py`, `content_profile.py`, `red_zone_table.py` on Zydis instead of
+iced-x86, and `probe_tlou.py`'s patches), the way the Spider launcher keeps everything inside its app:
+
+- The first **Play** prepares the game (a minute or so; the launcher shows each step), then starts it.
+- The result is kept in `LocalState\prepared` and reused while the game files stay the same; new
+  files (another update, another drive) are prepared again. **Prepare the game** in the menu
+  redoes it on demand.
+- The tests (`prep/tests`, run by the *C++ preparation tests* workflow) check that the C++ port
+  writes the same files byte for byte as the Python scripts, and the same red-zone table as
+  `red_zone_table.py` on iced-x86, including on real system libraries (13,000+ protected instructions).
+- `tlou-prep.exe` in the release is the same preparation as a PC command line tool
+  (`tlou-prep --game <CUSA00552> --out <folder>`), and `Setup-TLOU-Xbox.cmd --pc-prepare` still
+  prepares with Python and sends a `stage` folder, which the app uses when it has not prepared one.
 
 ## Play
 
