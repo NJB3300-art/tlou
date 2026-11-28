@@ -11,7 +11,14 @@ namespace tlouprep {
 
 // ---- bytes ----
 
+namespace {
+FileAccess g_access;
+}
+
+void SetFileAccess(FileAccess access) { g_access = std::move(access); }
+
 Bytes ReadFile(const fs::path& path) {
+    if (g_access.read) return g_access.read(path);
     std::ifstream f(path, std::ios::binary);
     if (!f) throw Error("cannot open " + path.u8string());
     f.seekg(0, std::ios::end);
@@ -439,26 +446,50 @@ bool InitEnvIsRet(const Bytes& source) {
 
 // ---- the view of the game and its update ----
 
+namespace {
+
+std::vector<std::pair<std::string, bool>> List(const fs::path& folder) {
+    if (g_access.list) return g_access.list(folder);
+    std::vector<std::pair<std::string, bool>> out;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(folder, ec)) {
+        std::error_code e2;
+        out.emplace_back(entry.path().filename().u8string(), entry.is_directory(e2));
+    }
+    if (ec) throw Error("cannot list " + folder.u8string() + ": " + ec.message());
+    return out;
+}
+
+bool IsFile(const fs::path& file) {
+    if (g_access.is_file) return g_access.is_file(file);
+    std::error_code ec;
+    return fs::is_regular_file(file, ec);
+}
+
+// Every file under `folder`, as paths relative to `layer` ('/' separated) and the full path.
+void Walk(const fs::path& layer, const std::string& relative, std::map<std::string, fs::path>& files) {
+    const fs::path folder = layer / fs::u8path(relative);
+    for (const auto& [name, is_folder] : List(folder)) {
+        if (name == "." || name == "..") continue;
+        const std::string child = relative + "/" + name;
+        if (is_folder) Walk(layer, child, files);
+        else files[Lower(child)] = folder / fs::u8path(name);
+    }
+}
+
+} // namespace
+
 GameView GameView::Make(const fs::path& game, const fs::path& update) {
     GameView v;
     v.game = game, v.update = update;
     std::vector<fs::path> layers = {game};
     if (!update.empty()) layers.push_back(update);
     for (const auto& layer : layers) {
-        std::error_code ec;
-        for (const auto& entry : fs::directory_iterator(layer, ec)) {
-            const std::string name = Lower(entry.path().filename().u8string());
-            if (entry.is_regular_file() && name == "eboot.bin") {
-                v.files["eboot.bin"] = entry.path();
-            } else if (entry.is_directory() && (name == "sce_module" || name == "sce_sys")) {
-                for (const auto& f : fs::recursive_directory_iterator(entry.path(), ec)) {
-                    if (!f.is_regular_file()) continue;
-                    std::string relative = fs::relative(f.path(), layer).generic_u8string();
-                    v.files[Lower(relative)] = f.path();
-                }
-            }
+        for (const auto& [name, is_folder] : List(layer)) {
+            const std::string lower = Lower(name);
+            if (!is_folder && lower == "eboot.bin") v.files["eboot.bin"] = layer / fs::u8path(name);
+            else if (is_folder && (lower == "sce_module" || lower == "sce_sys")) Walk(layer, name, v.files);
         }
-        if (ec) throw Error("cannot list " + layer.u8string() + ": " + ec.message());
     }
     return v;
 }
@@ -471,10 +502,8 @@ fs::path GameView::Find(const std::string& relative) const {
 
 fs::path FindUpdate(const fs::path& game) {
     for (const char* suffix : {"-patch", "-update"}) {
-        const fs::path candidate = game.parent_path() / (game.filename().u8string() + suffix);
-        std::error_code ec;
-        if (fs::is_regular_file(candidate / "eboot.bin", ec) && fs::is_regular_file(candidate / "sce_sys/param.sfo", ec))
-            return candidate;
+        const fs::path candidate = game.parent_path() / fs::u8path(game.filename().u8string() + suffix);
+        if (IsFile(candidate / "eboot.bin") && IsFile(candidate / "sce_sys" / "param.sfo")) return candidate;
     }
     return {};
 }

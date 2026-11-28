@@ -34,6 +34,15 @@ using Log = std::function<void(const std::string&)>;
 Bytes ReadFile(const fs::path& path);
 void WriteFile(const fs::path& path, const Bytes& data);
 
+// How the game folders are read (the dump may be on a USB drive): the standard library by
+// default; the Xbox app sets the *FromApp calls, which broadFileSystemAccess opens up.
+struct FileAccess {
+    std::function<Bytes(const fs::path&)> read;
+    std::function<std::vector<std::pair<std::string, bool>>(const fs::path&)> list;   // (name, is a folder)
+    std::function<bool(const fs::path&)> is_file;
+};
+void SetFileAccess(FileAccess access);
+
 std::string Sha256Hex(const uint8_t* data, size_t size);
 void Sha256(const uint8_t* data, size_t size, uint8_t out[32]);
 std::string Nid(const std::string& name);       // prepare.nid

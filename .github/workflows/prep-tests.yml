@@ -34,6 +34,11 @@ jobs:
           clang -O2 -fPIC -shared -nostdlib -fno-stack-protector -Wl,--eh-frame-hdr -Wl,-z,max-page-size=4096 \
             -o rz.so prep/tests/redzone_code.c
           python3 prep/tests/diff_test.py build/tlou-prep --code rz.so --work "$RUNNER_TEMP/prep"
+      - name: Red-zone table of real compiled code (system libraries)
+        run: |
+          L=/usr/lib/x86_64-linux-gnu
+          python3 prep/tests/redzone_real.py build/tlou-prep $L/libc.so.6 $L/libstdc++.so.6 $L/libcrypto.so.3 \
+            $(readlink -f $(which python3)) --work "$RUNNER_TEMP/rz-real"
 
   windows:
     runs-on: windows-2022
